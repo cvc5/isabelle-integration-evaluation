@@ -14,6 +14,10 @@ VERIT_HOME=${VERIT_HOME:-/barrett/scratch/lachnitt/Binaries/verit/veriT}
 #smt_check runs $ISABELLE_HOME/bin/isabelle, so it has to be exported
 export ISABELLE_HOME=${ISABELLE_HOME:-/barrett/scratch/lachnitt/Binaries/dist-Isabelle_07-Oct-2026/Isabelle_07-Oct-2026/}
 
+#The checker: smt_check (Isabelle/Scala, starts a JVM for every check, ~20 s of start-up) or
+#IsabelleCheckExternal/fast_check/check.sh (Poly/ML started directly from the heap, ~1 s). Both take the same
+#options and print the same result tuples. check.sh also prints the replay time measured inside ML, which is
+#stored as replay_time_s. Make the heap and the Poly/ML capture once outside slurm by running one check by hand.
 CHECK_SMT_PATH=${CHECK_SMT_PATH:-/barrett/scratch/lachnitt/Binaries/isabelle-integration-evaluation/IsabelleCheckExternal/lib/Tools/smt_check}
 #Isabelle keeps heaps, settings and registered components in $USER_HOME/.isabelle (for a distribution in
 #$USER_HOME/.isabelle/<ISABELLE_IDENTIFIER>). The heaps have to be built there once beforehand, see check_heap.
@@ -324,7 +328,8 @@ run_checker() {
   exec timeout -k "$kill_after" "$check_timeout" "$CHECK_SMT_PATH" -t "Complex_Main" "${declare_options_str[@]}" -s "$1" -i "$input_file" -p "$PWD/$proof_file" < /dev/null > "$2" 2>&1
 }
 
-#Sets: checking_outcome, checking_status, checking_signal, checking_time, checking_cpu_time, error_rule, error_msg
+#Sets: checking_outcome, checking_status, checking_signal, checking_time, checking_cpu_time, replay_time, error_rule,
+#error_msg. replay_time (seconds, the replay alone, timed inside ML) is only set by fast_check/check.sh.
 check() {
   local config=$1
   local log_file="${raw_name}_${config}_isabelle.log"
@@ -332,6 +337,7 @@ check() {
   unset ISABELLE_SMT_CVC_SPY
   checking_outcome=10
   checking_signal=""
+  replay_time=""
   error_rule=""
   error_msg=""
 
@@ -355,6 +361,10 @@ check() {
         error_msg=$(echo "$tuple" | grep -oP '"RESULT_MSG",\s*"\K.*?(?="\))' | tr -s '[:space:]' ' ' | sed 's/ *$//')
         line="$tuple"
         ;;
+      "[cfg isabelle]"*)
+        #Summary line of fast_check/check.sh: ... replay_s=<seconds> ...
+        replay_time=$(echo "$line" | grep -oP 'replay_s=\K[0-9.]+')
+        ;;
     esac
     if [[ -z "$error_rule" && "$line" == *"Error replaying step"* ]]; then
       tmp="${line#*Error replaying step }"
@@ -369,7 +379,7 @@ check() {
     error_msg=$(grep -m 1 '^\*\*\* ' "$log_file" | sed 's/^\*\*\* *//' | cut -c 1-300)
   fi
 
-  #Codes are set in IsabelleCheckExternal/ML/smt_check_external.ML
+  #Codes are set in IsabelleCheckExternal/ML/smt_check_external.ML; 8 and 9 only by fast_check/isa-driver.ML
   case "$checking_outcome" in
     0) checking_status="success";;
     1) checking_status="isabelle_error";;
@@ -378,6 +388,8 @@ check() {
     4|5) checking_status="parse_error";;
     6) checking_status="replay_error";;
     7) checking_status="replay_timeout";;
+    8) checking_status="memout";;
+    9) checking_status="crash";;
     *)
       if is_timeout $return_value $checking_time "$check_timeout"; then
         checking_status="timeout"
@@ -430,9 +442,11 @@ for config in "${configs[@]}"; do
   elif [[ $solving_outcome -eq 0 ]] && [[ "$config" == "cvc5" || "$config" == "verit" ]]; then
     check "$config"
     checking_json=$(jq -cn --arg s "$checking_status" --argjson o "$checking_outcome" --argjson t "$checking_time" \
-      --arg u "$checking_cpu_time" --arg r "$error_rule" --arg m "$error_msg" --arg g "$checking_signal" \
+      --arg u "$checking_cpu_time" --arg p "$replay_time" --arg r "$error_rule" --arg m "$error_msg" \
+      --arg g "$checking_signal" \
       '{status: $s, outcome: $o, time_s: (($t / 1e6 | round) / 1e3)}
        + (if $u == "" then {} else {cpu_time_s: ($u | tonumber)} end)
+       + (if $p == "" then {} else {replay_time_s: ($p | tonumber)} end)
        + (if $g == "" then {} else {signal: ($g | tonumber)} end)
        + (if $r == "" then {} else {error_rule: $r} end)
        + (if $m == "" then {} else {error_msg: $m} end)')
