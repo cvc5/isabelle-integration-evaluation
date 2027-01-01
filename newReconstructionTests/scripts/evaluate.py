@@ -396,6 +396,7 @@ def main():
     parser.add_argument("inputs", nargs="+", help="results files (.json or .json.gz)")
     parser.add_argument("-o", "--output", help="write all results as one JSON array to this file")
     parser.add_argument("--csv", help="write all results as CSV to this file")
+    parser.add_argument("--s", help="don't write prev_solved file", action ='store_true')
     parser.add_argument("--copy-failed", metavar="DIR",
                         help="copy the problems whose proof was checked with an error to DIR/<config>/")
     args = parser.parse_args()
@@ -416,8 +417,9 @@ def main():
     if args.copy_failed:
         copy_failed(results, args.copy_failed)
 
-    if ask("Save the benchmarks each solver solved (unsat) to prev_solved_<config>.txt in the input directory? [y/N] "):
-        save_solved(results)
+    if not args.s: 
+      if ask("Save the benchmarks each solver solved (unsat) to prev_solved_<config>.txt in the input directory? [y/N] "):
+          save_solved(results)
 
 
 if __name__ == "__main__":
