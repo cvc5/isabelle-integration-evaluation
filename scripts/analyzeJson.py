@@ -258,6 +258,29 @@ def unique_checked_benchmarks(bd: BenchmarkData, library: str, solvers: list[str
         result[solver] = own - others
     return result
 
+def unique_overall_benchmarks(bd: BenchmarkData, library: str, solvers: list[str]) -> dict:
+    """Benchmarks solved and successfully checked by *only one* solver.
+
+    Unlike unique_checked_benchmarks, the other solvers may have failed at
+    either stage: not solving the benchmark, or solving it but failing the check.
+    """
+    checked = bd.checked_benchmarks[library]
+    return {
+        s: checked[s] - set().union(*(checked[o] for o in solvers if o != s))
+        for s in solvers
+    }
+
+
+UNIQUE_LEGEND = """\
+What "unique" means for a solver X:
+  Uniq. solved  : X solved the benchmark, no other solver config solved it. Checking is ignored.
+  Uniq. checked : ALL solver configs solved the benchmark, but only X's proof was checked successfully.
+                  Compares checking alone; benchmarks some solver did not solve are left out.
+  Uniq. overall : X solved the benchmark AND its proof was checked successfully; no other solver config
+                  managed both (each other one either did not solve it or its check did not succeed).
+The two checking columns only compare solver configs that take part in checking."""
+
+
 # ---------------------------------------------------------------------------
 # Solver-level statistics (one row in the detailed table)
 # ---------------------------------------------------------------------------
@@ -364,10 +387,11 @@ def print_summary(bd: BenchmarkData):
         is_solving_only = s in SOLVING_ONLY_CONFIGS
         if solving:
             headers.append((f"Nr solved", ">", cw))
-            headers.append((f"Nr unique", ">", cw))
+            headers.append((f"Uniq. solved", ">", cw))
         if checking and not is_solving_only:
             headers.append((f"Nr checked", ">", cw))
             headers.append((f"Uniq. checked", ">", cw))
+            headers.append((f"Uniq. overall", ">", cw))
         if solving and checking and not is_solving_only:
             headers.append((f"Total Time", ">", cw))
         end=len(headers)
@@ -398,6 +422,7 @@ def print_summary(bd: BenchmarkData):
         unique = unique_solved_benchmarks(bd, lib, solvers)
         checking_solvers = [s for s in solvers if s not in SOLVING_ONLY_CONFIGS]
         unique_checked = unique_checked_benchmarks(bd, lib, checking_solvers)
+        unique_overall = unique_overall_benchmarks(bd, lib, checking_solvers)
         has_common = bool(common_benchmarks(bd, lib, checking_solvers))
         row = [lib, len(bd.all_benchmarks[lib])]
         for s in solvers:
@@ -430,6 +455,7 @@ def print_summary(bd: BenchmarkData):
             if checking and not is_solving_only:
                 row.append(bd.checking_counts[lib][s])
                 row.append(len(unique_checked[s]) if has_common else "N/A")
+                row.append(len(unique_overall[s]))
             if solving and checking and not is_solving_only:
                 t_solve = total_common_time if total_common_time is not None else 0
                 t_check = total_common_checking_time if total_common_checking_time is not None else 0
@@ -442,8 +468,8 @@ def print_summary(bd: BenchmarkData):
 
     print_table(headers, rows)
     print()
-    print("Nr unique is the number of benchmarks solved by this solver config and no other")
-    print("Uniq. checked is the number of benchmarks solved by all checked solver configs but successfully checked only for this one")
+    print(UNIQUE_LEGEND)
+    print()
     print("Total Time is the time to produce the proof and check it on benchmark both solvers produced a proof for (common) in seconds")
     print()
 
@@ -461,14 +487,14 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
         ("solver config",        "<", 18),
         ("total benchmarks",     ">", 18),
         ("nr benchmarks solved", ">", 21),
-        ("nr unique solved",     ">", 16),
+        ("uniq. solved",         ">", 16),
         ("avg nr_of_lines",      ">", 16),
         ("avg lines (common)",   ">", 20),
         ("total user time (s)",  ">", 18),
         ("total time (common)",  ">", 18),
     ]
     # Build checking headers 
-    checking_headers1 = [("solver config", "<", 18), ("total benchmarks", ">", 18), ("nr_checked", ">", 18), ("nr unique checked", ">", 18), ("total checking time",">",18), ("total checking time (common)",">",20)]
+    checking_headers1 = [("solver config", "<", 18), ("total benchmarks", ">", 18), ("nr_checked", ">", 18), ("uniq. checked", ">", 18), ("uniq. overall", ">", 18), ("total checking time",">",18), ("total checking time (common)",">",20)]
     checking_headers2 = [("solver config", "<", 18), ("benchmarks solved", ">", 18)]
     outcome_codes = sorted(CHECKING_OUTCOMES.keys())
     # Codes 2,3,4,5 are merged into a single "parsing error" display column.
@@ -507,6 +533,7 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
         checking_solvers = [s for s in solvers if s not in SOLVING_ONLY_CONFIGS]
         common_checking = common_checked_benchmarks(bd, library, checking_solvers)
         unique_checked = unique_checked_benchmarks(bd, library, checking_solvers)
+        unique_overall = unique_overall_benchmarks(bd, library, checking_solvers)
         has_common = bool(common_benchmarks(bd, library, checking_solvers))
         if config_filter:
             solvers = [s for s in solvers if s in config_filter]
@@ -547,6 +574,7 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
                     continue
                 row = [ss.solver, total, ss.checked_ok,
                        len(unique_checked[ss.solver]) if has_common else "N/A",
+                       len(unique_overall[ss.solver]),
                        _fmt(ss.total_checking_time), _fmt(ss.total_common_checking_time)]
                 checking_rows.append(row)
             print_table(checking_headers1, checking_rows)
@@ -575,6 +603,9 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
                 if ss.solved_count > 0 or ss.checked_ok > 0:
                    csv_rows.append(_csv_dict(library, ss, total, lib_solving, lib_checking))
 
+
+    print(UNIQUE_LEGEND)
+    print()
 
     if output_csv and csv_rows:
         _write_csv(output_csv, csv_rows)
