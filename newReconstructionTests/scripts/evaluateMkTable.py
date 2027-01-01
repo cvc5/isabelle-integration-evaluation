@@ -19,7 +19,9 @@ followed by a legend of its columns.
 
 The times are CPU times (cpu_time_s), which do not include time spent waiting, e.g. for the file system. Results of
 older versions of solveAndCheck.sh only have the wall time (time_s). If any solved or reconstructed benchmark lacks
-the CPU time, the wall time is used for all of them, with a warning.
+the CPU time, the wall time is used for all of them, with a warning. For checking, runs made with
+fast_check/check.sh also have the replay time (replay_time_s, the replay alone timed inside ML, without Isabelle's
+start-up); if every reconstructed benchmark has it, it is used instead.
 
 The inputs are read as by evaluate.py: results.json or results.json.gz files of submit-job.
 
@@ -39,7 +41,12 @@ COLUMNS = [("Solving", "Proofs"), ("Solving", "Time (s)"), ("Solving", "Common (
 
 
 def time_key(records, step):
-    """Return the key of the time to use for step ("solving" or "checking") of records."""
+    """Return the key of the time to use for step ("solving" or "checking") of records.
+
+    For checking, the replay time (replay_time_s, the replay alone timed inside ML, only measured by
+    fast_check/check.sh) is preferred, since the wall and CPU times include Isabelle's start-up."""
+    if step == "checking" and all("replay_time_s" in r[step] for r in records):
+        return "replay_time_s"
     if all("cpu_time_s" in r[step] for r in records):
         return "cpu_time_s"
     print(f"Warning: not all {step} results have a CPU time (cpu_time_s), using the wall time (time_s)",
@@ -49,7 +56,7 @@ def time_key(records, step):
 
 def explanations(solving_key, checking_key):
     """Return the explanation of each column, by its key without the config ("Total" or (section, name))."""
-    kind = {"cpu_time_s": "CPU time", "time_s": "wall time"}
+    kind = {"cpu_time_s": "CPU time", "time_s": "wall time", "replay_time_s": "replay time (without start-up)"}
     trim = f"{100 * CHECKING_TRIM:g}%"
     return {
         "Total": "number of benchmarks in the set",

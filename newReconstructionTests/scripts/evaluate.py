@@ -297,6 +297,10 @@ def print_summary(results, nr_tasks):
         if any("cpu_time_s" in r["checking"] for r in success):
             print("  checking CPU time (success): " +
                   fmt_checking_time([r["checking"]["cpu_time_s"] for r in success if "cpu_time_s" in r["checking"]]))
+        #The replay time (the replay alone, without Isabelle's start-up) is only measured by fast_check/check.sh
+        if any("replay_time_s" in r["checking"] for r in success):
+            print("  replay time (success):    " +
+                  fmt_checking_time([r["checking"]["replay_time_s"] for r in success if "replay_time_s" in r["checking"]]))
 
         rules = Counter(r["checking"]["error_rule"] for r in checked if "error_rule" in r["checking"])
         if rules:
@@ -377,6 +381,7 @@ def csv_row(r):
         "nr_of_lines": s.get("nr_of_lines"),
         "checking_status": c.get("status"), "checking_outcome": c.get("outcome"),
         "checking_time_s": c.get("time_s"), "checking_cpu_time_s": c.get("cpu_time_s"),
+        "checking_replay_time_s": c.get("replay_time_s"),
         "error_rule": c.get("error_rule"),
         "error_msg": c.get("error_msg"),
         "host": j.get("host"), "walltime_s": j.get("walltime_s"), "memory_mb": j.get("memory_mb"),
