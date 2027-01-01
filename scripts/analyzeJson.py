@@ -246,12 +246,7 @@ def unique_checked_benchmarks(bd: BenchmarkData, library: str, solvers: list[str
     # Build per-solver sets of benchmarks with successful checks among the common ones
     checked_by: dict[str, set] = {}
     for solver in solvers:
-        checked = set()
-        for b in common:
-            outcomes = bd.checking_outcome_counts[library][solver]
-            if b in outcomes:
-                checked.add(b)
-        checked_by[solver] = checked
+        checked_by[solver] = common & bd.checked_benchmarks[library][solver]
  
     result: dict[str, set] = {}
     for solver in solvers:
@@ -369,8 +364,10 @@ def print_summary(bd: BenchmarkData):
         is_solving_only = s in SOLVING_ONLY_CONFIGS
         if solving:
             headers.append((f"Nr solved", ">", cw))
+            headers.append((f"Nr unique", ">", cw))
         if checking and not is_solving_only:
             headers.append((f"Nr checked", ">", cw))
+            headers.append((f"Uniq. checked", ">", cw))
         if solving and checking and not is_solving_only:
             headers.append((f"Total Time", ">", cw))
         end=len(headers)
@@ -398,6 +395,10 @@ def print_summary(bd: BenchmarkData):
         common = common_benchmarks(bd, lib, solvers)
         if len(solvers) == 1:
             common = bd.solved_benchmarks[lib][solvers[0]]
+        unique = unique_solved_benchmarks(bd, lib, solvers)
+        checking_solvers = [s for s in solvers if s not in SOLVING_ONLY_CONFIGS]
+        unique_checked = unique_checked_benchmarks(bd, lib, checking_solvers)
+        has_common = bool(common_benchmarks(bd, lib, checking_solvers))
         row = [lib, len(bd.all_benchmarks[lib])]
         for s in solvers:
             is_solving_only = s in SOLVING_ONLY_CONFIGS
@@ -425,8 +426,10 @@ def print_summary(bd: BenchmarkData):
 
             if solving:
                 row.append(len(bd.solved_benchmarks[lib][s]))
+                row.append(len(unique[s]))
             if checking and not is_solving_only:
                 row.append(bd.checking_counts[lib][s])
+                row.append(len(unique_checked[s]) if has_common else "N/A")
             if solving and checking and not is_solving_only:
                 t_solve = total_common_time if total_common_time is not None else 0
                 t_check = total_common_checking_time if total_common_checking_time is not None else 0
@@ -439,6 +442,8 @@ def print_summary(bd: BenchmarkData):
 
     print_table(headers, rows)
     print()
+    print("Nr unique is the number of benchmarks solved by this solver config and no other")
+    print("Uniq. checked is the number of benchmarks solved by all checked solver configs but successfully checked only for this one")
     print("Total Time is the time to produce the proof and check it on benchmark both solvers produced a proof for (common) in seconds")
     print()
 
@@ -456,13 +461,14 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
         ("solver config",        "<", 18),
         ("total benchmarks",     ">", 18),
         ("nr benchmarks solved", ">", 21),
+        ("nr unique solved",     ">", 16),
         ("avg nr_of_lines",      ">", 16),
         ("avg lines (common)",   ">", 20),
         ("total user time (s)",  ">", 18),
         ("total time (common)",  ">", 18),
     ]
     # Build checking headers 
-    checking_headers1 = [("solver config", "<", 18), ("total benchmarks", ">", 18), ("nr_checked", ">", 18), ("total checking time",">",18), ("total checking time (common)",">",20)]
+    checking_headers1 = [("solver config", "<", 18), ("total benchmarks", ">", 18), ("nr_checked", ">", 18), ("nr unique checked", ">", 18), ("total checking time",">",18), ("total checking time (common)",">",20)]
     checking_headers2 = [("solver config", "<", 18), ("benchmarks solved", ">", 18)]
     outcome_codes = sorted(CHECKING_OUTCOMES.keys())
     # Codes 2,3,4,5 are merged into a single "parsing error" display column.
@@ -494,10 +500,14 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
         )
 
         common = common_benchmarks(bd, library, solvers)
+        # Computed before config_filter so "unique" is relative to all solvers.
+        unique = unique_solved_benchmarks(bd, library, solvers)
         # For checking-related "common" stats, only consider solvers that
         # actually participate in checking (exclude solving-only configs).
         checking_solvers = [s for s in solvers if s not in SOLVING_ONLY_CONFIGS]
         common_checking = common_checked_benchmarks(bd, library, checking_solvers)
+        unique_checked = unique_checked_benchmarks(bd, library, checking_solvers)
+        has_common = bool(common_benchmarks(bd, library, checking_solvers))
         if config_filter:
             solvers = [s for s in solvers if s in config_filter]
             if not solvers:
@@ -521,7 +531,8 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
                 if ss.solved_count == 0:
                     continue
                 solving_rows.append([
-                    ss.solver, total, ss.solved_count, _fmt(ss.avg_lines),
+                    ss.solver, total, ss.solved_count, len(unique[ss.solver]),
+                    _fmt(ss.avg_lines),
                     _fmt(ss.avg_common_lines), _fmt(ss.total_time),
                     _fmt(ss.total_common_time),
                 ])
@@ -534,7 +545,9 @@ def print_detailed(bd: BenchmarkData, output_csv: Optional[str] = None, library_
             for ss in all_stats:
                 if ss.solver in SOLVING_ONLY_CONFIGS:
                     continue
-                row = [ss.solver, total, ss.checked_ok, _fmt(ss.total_checking_time), _fmt(ss.total_common_checking_time)]
+                row = [ss.solver, total, ss.checked_ok,
+                       len(unique_checked[ss.solver]) if has_common else "N/A",
+                       _fmt(ss.total_checking_time), _fmt(ss.total_common_checking_time)]
                 checking_rows.append(row)
             print_table(checking_headers1, checking_rows)
             print()
